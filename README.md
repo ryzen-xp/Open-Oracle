@@ -147,14 +147,25 @@ npm run service:dev
 The service initializes its PostgreSQL tables, starts the HTTP API, and begins polling providers. For a compiled run:
 
 ```sh
-npm run service:build
-npm run service:start
+npm run build
+npm start
 ```
+
+### Deploy the backend to Railway
+
+Deploy the repository root as a Node.js service. Railpack uses `npm run build` to compile the backend and detects `npm start` to launch it. Configure these service variables in Railway:
+
+- `DATABASE_URL`: connect this service to a Railway PostgreSQL database and use its `DATABASE_URL` reference
+- `PUBLISHER_SECRET_KEY`: funded Stellar testnet publisher secret
+- `HOST=0.0.0.0`
+- `NETWORK=testnet`
+
+Railway provides `PORT` automatically. Set `ADMIN_SECRET_KEY` only when `AUTO_REGISTER_ASSETS=true`; `COINGECKO_API_KEY` is optional. Once deployed, expose the service with a Railway public domain and check `/health`. The service runs its worker continuously and publishes on its five-minute schedule.
 
 ### 3. Build and deploy the contract
 
 ```sh
-npx ctg build
+npm run contract:build
 npx ctg deploy oracle --network testnet --source <identity-alias>
 ```
 

@@ -7,7 +7,9 @@
   },
   "type": "module",
   "scripts": {
-    "build": "ctg build oracle",
+    "build": "npm run service:build",
+    "start": "npm run service:start",
+    "contract:build": "ctg build oracle",
     "deploy": "ctg deploy oracle --source ${CAATINGA_SOURCE:-alice}",
     "doctor": "ctg doctor",
     "test": "cargo test --manifest-path contracts/oracle/Cargo.toml",
