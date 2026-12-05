@@ -1,21 +1,24 @@
-# Open-Oracle
+<h1 align="center">Open Oracle</h1>
 
-**A multi-source real-world asset price oracle for Stellar and Soroban.**
+<p align="center"><strong>A multi-source real-world asset price oracle for Stellar and Soroban.</strong></p>
+<p align="center">Collect public market data, validate it off-chain, and publish verified prices to the Stellar testnet oracle.</p>
 
-Collect public market data, validate it off-chain, and publish verified prices to the Stellar testnet oracle.
+<p align="center">
+  <a href="#-safety-and-limitations"><img src="https://img.shields.io/badge/network-Stellar%20Testnet-blue" alt="Network: Stellar Testnet"></a>
+  <a href="contracts/oracle"><img src="https://img.shields.io/badge/contracts-Soroban-7C3AED" alt="Contracts: Soroban"></a>
+  <a href="service"><img src="https://img.shields.io/badge/backend-Node.js%2020%2B-22C55E" alt="Backend: Node.js 20+"></a>
+  <a href="#-getting-started"><img src="https://img.shields.io/badge/database-PostgreSQL-4169E1" alt="Database: PostgreSQL"></a>
+  <a href="https://caatinga.xyz/"><img src="https://img.shields.io/badge/deployment-Caatinga-28734F" alt="Deployment: Caatinga"></a>
+</p>
 
-[![Network: Stellar Testnet](https://img.shields.io/badge/network-Stellar%20Testnet-blue)](#-safety-and-limitations)
-[![Contracts: Soroban](https://img.shields.io/badge/contracts-Soroban-7C3AED)](contracts/oracle)
-[![Backend: Node.js 20+](https://img.shields.io/badge/backend-Node.js%2020%2B-22C55E)](service)
-[![Database: PostgreSQL](https://img.shields.io/badge/database-PostgreSQL-4169E1)](#-getting-started)
-[![Deployment: Caatinga](https://img.shields.io/badge/deployment-Caatinga-28734F)](https://caatinga.xyz/)
-
-[About](#-about) ·
-[Architecture](#-architecture) ·
-[Assets and sources](#-supported-assets-and-sources) ·
-[Getting started](#-getting-started) ·
-[API](#-api) ·
-[Architecture guide](docs/architecture.md)
+<p align="center">
+  <a href="#-about">About</a> ·
+  <a href="#-architecture">Architecture</a> ·
+  <a href="#-supported-assets-and-sources">Assets and sources</a> ·
+  <a href="#-getting-started">Getting started</a> ·
+  <a href="#-api">API</a> ·
+  <a href="docs/architecture.md">Architecture guide</a>
+</p>
 
 > [!WARNING]
 > This service and its Soroban contract are configured for **Stellar testnet only**. Do not use real funds or mainnet credentials.
@@ -86,6 +89,22 @@ The starter registry is in [`service/config/assets.json`](service/config/assets.
 | TBILL | OpenEden TBILL |
 | CETES | Etherfuse CETES |
 | RNVDA | Reality NVIDIA tokenized stock |
+| AAPLON | Apple tokenized stock (Ondo) |
+| AMZNON | Amazon tokenized stock (Ondo) |
+| MSFTON | Microsoft tokenized stock (Ondo) |
+| GOOGLON | Alphabet Class A tokenized stock (Ondo) |
+| METAON | Meta Platforms tokenized stock (Ondo) |
+| TSLAON | Tesla tokenized stock (Ondo) |
+| NVDAON | NVIDIA tokenized stock (Ondo) |
+| SGOVON | iShares 0-3 Month Treasury Bond ETF (Ondo) |
+| SHYON | iShares 1-3 Year Treasury Bond ETF (Ondo) |
+| IEFON | iShares 7-10 Year Treasury Bond ETF (Ondo) |
+| USFRON | WisdomTree Floating Rate Treasury Fund (Ondo) |
+| XAUM | Matrixdock Gold |
+| SPYX | S&P 500 tokenized stock (xStock) |
+| QQQX | Nasdaq tokenized ETF (xStock) |
+| AAPLX | Apple tokenized stock (xStock) |
+| TSLAX | Tesla tokenized stock (xStock) |
 
 | Provider | Integration | Notes |
 | --- | --- | --- |
@@ -96,6 +115,8 @@ The starter registry is in [`service/config/assets.json`](service/config/assets.
 | Kraken | Public ticker API | Used where a matching USD pair is available |
 
 Each asset has its own source quorum, freshness window, deviation limit, and round-change limit. A provider returning data does not by itself make a price publishable: the observation must also be fresh and agree with enough other configured sources.
+
+The worker fetches each configured asset/provider once per five-minute round. It retries only failed asset fetches, up to three attempts; successful sources are not fetched again during that round, including after a service restart. Confirmed on-chain batches trigger PostgreSQL cleanup of superseded round and provider history. The latest confirmed price, latest candidate round, latest hold, current-round fetch results, and active intents are retained for the API and safety checks.
 
 ## 🚀 Getting started
 
@@ -166,7 +187,7 @@ npm run service:build
 npm run service:test
 ```
 
-The tests cover exact decimal conversion, asset registry validation, source quorum, freshness, outlier filtering, and confirmation of large price changes.
+The tests cover exact decimal conversion, asset registry validation, failed-source retries, source quorum, freshness, outlier filtering, and confirmation of large price changes.
 
 To add an asset, provide its canonical symbol and verified provider-specific IDs or chain addresses in `service/config/assets.json`. Configure at least the required number of distinct sources, then register the symbolic asset with the contract. New or trending assets are not added automatically; verify their market identity and provider mappings first.
 

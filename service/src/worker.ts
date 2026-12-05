@@ -4,10 +4,12 @@ import { Database } from "./db.js";
 import { decideRound } from "./engine.js";
 import { ServiceMetrics } from "./metrics.js";
 import type { OraclePublisher } from "./publisher.js";
+import { fetchProviderWithRetries } from "./provider-retry.js";
 import type { AssetConfig, ProviderAdapter, PricePoint } from "./types.js";
 
 export class OracleWorker {
   private timer: NodeJS.Timeout | null = null;
+  private activeCycle: Promise<void> | null = null;
   private stopped = true;
   private lastRoundBucket = -1;
 
@@ -24,17 +26,33 @@ export class OracleWorker {
   start(): void {
     if (!this.stopped) return;
     this.stopped = false;
-    void this.runCycle();
+    this.launchCycle();
   }
 
-  stop(): void {
+  async stop(): Promise<void> {
     this.stopped = true;
-    if (this.timer) clearTimeout(this.timer);
+    if (this.timer) {
+      clearTimeout(this.timer);
+      this.timer = null;
+    }
+    await this.activeCycle;
   }
 
   private scheduleNext(): void {
     if (this.stopped) return;
-    this.timer = setTimeout(() => void this.runCycle(), 10_000);
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      this.launchCycle();
+    }, 10_000);
+  }
+
+  private launchCycle(): void {
+    if (this.activeCycle) return;
+    const cycle = this.runCycle();
+    this.activeCycle = cycle;
+    void cycle.then(() => {
+      if (this.activeCycle === cycle) this.activeCycle = null;
+    });
   }
 
   private async runCycle(): Promise<void> {
@@ -67,16 +85,29 @@ export class OracleWorker {
     );
 
     await Promise.all(this.providers.map(async (provider) => {
-      const requestedAssets = assetIds.filter((assetId) => provider.supports.includes(assetId));
-      const result = await provider.fetch(requestedAssets, this.config.MAX_PROVIDER_TIMEOUT_MS);
-      await this.database.recordProviderResult(provider, result, bucketTs);
-      for (const point of result.points) pointsByAsset.get(point.assetId)?.push(point);
-      if (result.errors.length > 0) {
-        this.metrics.providerFailures += result.errors.length;
-        for (const error of result.errors) {
-          console.error(`${provider.id} ${error.assetId}: ${error.code}: ${error.message}`);
-        }
-      }
+      const savedObservations = await this.database.getProviderObservations(provider.id, bucketTs);
+      for (const point of savedObservations) pointsByAsset.get(point.assetId)?.push(point);
+      const observedAssets = new Set(savedObservations.map((point) => point.assetId));
+      const requestedAssets = assetIds.filter(
+        (assetId) => provider.supports.includes(assetId) && !observedAssets.has(assetId),
+      );
+      if (requestedAssets.length === 0) return;
+
+      await fetchProviderWithRetries(
+        provider,
+        requestedAssets,
+        this.config.MAX_PROVIDER_TIMEOUT_MS,
+        async (result) => {
+          await this.database.recordProviderResult(provider, result, bucketTs);
+          for (const point of result.points) pointsByAsset.get(point.assetId)?.push(point);
+          if (result.errors.length > 0) {
+            this.metrics.providerFailures += result.errors.length;
+            for (const error of result.errors) {
+              console.error(`${provider.id} ${error.assetId}: ${error.code}: ${error.message}`);
+            }
+          }
+        },
+      );
     }));
 
     const decisions = [];

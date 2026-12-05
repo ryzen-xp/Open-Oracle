@@ -6,7 +6,7 @@ import type { Database, PublishIntent } from "./db.js";
 import { decimalToScaled, scaledToDecimal } from "./price-math.js";
 import type { ServiceMetrics } from "./metrics.js";
 import type { AssetConfig } from "./types.js";
-import { Client, type Asset } from "./contracts/generated/oracle/src/index.js";
+import { Client, type Asset, type PriceUpdate } from "./contracts/generated/oracle/src/index.js";
 
 const NETWORK_PASSPHRASE = "Test SDF Network ; September 2015";
 const DECIMALS = 14;
@@ -14,6 +14,12 @@ const MAX_TX_WAIT_SEC = 30;
 
 function symbolicAsset(assetId: string): Asset {
   return { tag: "Other", values: [assetId] };
+}
+
+function rpcRejection(response: rpc.Api.SendTransactionResponse): string {
+  const errorXdr = response.errorResult?.toXDR("base64");
+  const diagnostics = response.diagnosticEvents?.length ?? 0;
+  return `Soroban RPC rejected transaction${errorXdr ? `; errorResultXdr=${errorXdr}` : ""}${diagnostics > 0 ? `; diagnosticEvents=${diagnostics}` : ""}`;
 }
 
 export class OraclePublisher {
@@ -84,101 +90,183 @@ export class OraclePublisher {
     };
   }
 
-  async submitIntent(artifact: ArtifactState, intent: PublishIntent): Promise<void> {
-    const asset = this.assets.find((item) => item.id === intent.assetId);
-    if (!asset) throw new Error(`Publish intent references unconfigured asset ${intent.assetId}`);
-    if (Math.floor(Date.now() / 1000) - intent.sourceObservedAt > asset.maxAgeSec) {
-      await this.database.markIntentState(intent.intentKey, "FAILED", "Source observations expired before publication");
-      console.warn(`Skipped stale publish intent ${intent.intentKey}`);
-      return;
-    }
+  async submitBatch(artifact: ArtifactState, intents: readonly PublishIntent[]): Promise<void> {
+    if (intents.length === 0) throw new Error("Cannot submit an empty price batch");
     const client = this.createClient(artifact, this.publisherKeypair);
-    const tx = await client.set_price({
+
+    const { result: latestPrices } = await client.lastprices({
+      assets: intents.map((intent) => symbolicAsset(intent.assetId)),
+    });
+    if (latestPrices.length !== intents.length) {
+      throw new Error(`Oracle returned ${latestPrices.length} latest prices for ${intents.length} batch assets`);
+    }
+
+    const eligible: PublishIntent[] = [];
+    for (const [index, intent] of intents.entries()) {
+      const latest = latestPrices[index];
+      if (latest && latest.timestamp >= BigInt(intent.bucketTs)) {
+        await this.database.markIntentState(
+          intent.intentKey,
+          "FAILED",
+          "Oracle already has a price at this timestamp or later",
+        );
+        console.warn(`Skipped already-published intent ${intent.intentKey}`);
+      } else {
+        eligible.push(intent);
+      }
+    }
+    if (eligible.length === 0) return;
+
+    const updates: PriceUpdate[] = eligible.map((intent) => ({
       asset: symbolicAsset(intent.assetId),
       price: decimalToScaled(intent.price, DECIMALS),
       timestamp: BigInt(intent.bucketTs),
-    }, { timeoutInSeconds: MAX_TX_WAIT_SEC });
-    await tx.signAuthEntries({ signAuthEntry: this.publisherKeypair });
-    if (!tx.raw) throw new Error("Contract client produced no transaction builder");
-    const transaction = tx.raw.build();
-    transaction.sign(this.publisherKeypair);
+    }));
+    const tx = await client.set_prices({ updates }, { timeoutInSeconds: MAX_TX_WAIT_SEC });
+    if (tx.result.isErr()) {
+      const message = `Oracle rejected simulated price batch: ${tx.result.unwrapErr().message}`;
+      await this.database.markBatchIntentState(eligible.map((intent) => intent.intentKey), "FAILED", message);
+      console.error(message);
+      return;
+    }
+    const simulatedCount = tx.result.unwrap();
+    if (simulatedCount !== eligible.length) {
+      const message = `Oracle simulation would apply ${simulatedCount} of ${eligible.length} batch prices`;
+      await this.database.markBatchIntentState(eligible.map((intent) => intent.intentKey), "FAILED", message);
+      console.error(message);
+      return;
+    }
+
+    const publisherAddress = this.publisherKeypair.publicKey();
+    if (tx.needsNonInvokerSigningBy().includes(publisherAddress)) {
+      await tx.signAuthEntries({ signAuthEntry: this.publisherKeypair });
+    }
+    const additionalSigners = tx.needsNonInvokerSigningBy().filter((address) => address !== publisherAddress);
+    if (additionalSigners.length > 0) {
+      throw new Error(`Price batch requires unsupported signers: ${additionalSigners.join(", ")}`);
+    }
+    await tx.sign();
+    const transaction = tx.signed;
+    if (!transaction) throw new Error("Contract client produced no signed transaction");
     const txHash = Buffer.from(transaction.hash()).toString("hex");
     const txXdr = transaction.toXDR();
-    await this.database.markSubmitted(intent, txHash, txXdr);
+    const intentKeys = eligible.map((intent) => intent.intentKey);
+    await this.database.markBatchSubmitted(intentKeys, txHash, txXdr);
     let response: Awaited<ReturnType<rpc.Server["sendTransaction"]>>;
     try {
       response = await this.server.sendTransaction(transaction);
     } catch (error) {
       const message = error instanceof Error ? error.message : "Unknown RPC submission error";
-      console.error(`RPC submission for ${intent.intentKey} is uncertain; it remains SUBMITTED for reconciliation: ${message}`);
+      console.error(`Price batch submission is uncertain; it remains SUBMITTED for reconciliation: ${message}`);
       return;
     }
     if (response.status === "ERROR") {
-      await this.database.markIntentState(intent.intentKey, "FAILED", "Soroban RPC rejected the transaction");
-      console.error(`Soroban RPC rejected publish intent ${intent.intentKey}`);
+      const message = rpcRejection(response);
+      await this.database.markBatchIntentState(intentKeys, "FAILED", message);
+      console.error(message);
       return;
     }
-    console.info(`Submitted ${intent.intentKey} as ${txHash}`);
+    console.info(`Submitted price batch ${eligible[0]!.bucketTs} (${eligible.length} assets) as ${txHash} (${response.status})`);
   }
 
   async reconcileSubmitted(): Promise<void> {
     const intents = await this.database.getSubmittedIntents();
-    for (const intent of intents) {
-      try {
-        await this.reconcileIntent(intent);
-      } catch (error) {
-        const message = error instanceof Error ? error.message : "Unknown reconciliation failure";
-        console.error(`Could not reconcile ${intent.intentKey}: ${message}`);
-      }
+    const first = intents[0];
+    if (!first) return;
+    if (!first.txHash || !first.txXdr) {
+      await this.database.markIntentState(first.intentKey, "FAILED", "Submitted intent is missing its transaction hash or XDR");
+      return;
+    }
+    const batch = intents.filter((intent) => intent.txHash === first.txHash);
+    try {
+      await this.reconcileBatch(batch);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Unknown reconciliation failure";
+      console.error(`Could not reconcile price batch ${first.txHash}: ${message}`);
     }
   }
 
   async publishPending(artifact: ArtifactState): Promise<void> {
     if (!this.assetsRegistered) return;
+    if ((await this.database.getSubmittedIntents()).length > 0) return;
     const intents = await this.database.getPendingIntents();
+    if (intents.length === 0) return;
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    const eligible: PublishIntent[] = [];
     for (const intent of intents) {
-      try {
-        if (intent.attempts > 0) this.metrics.retries += 1;
-        await this.submitIntent(artifact, intent);
-      } catch (error) {
-        const message = error instanceof Error ? error.message : "Unknown submit failure";
-        console.error(`Could not publish ${intent.intentKey}: ${message}`);
-        if (intent.attempts >= 4) {
-          await this.database.markIntentState(intent.intentKey, "FAILED", message);
-        } else {
-          await this.database.markIntentState(intent.intentKey, "EXPIRED", message);
-        }
+      const asset = this.assets.find((item) => item.id === intent.assetId);
+      if (!asset) {
+        await this.database.markIntentState(intent.intentKey, "FAILED", `Unconfigured asset ${intent.assetId}`);
+        continue;
       }
+      if (nowSec - intent.sourceObservedAt > asset.maxAgeSec) {
+        await this.database.markIntentState(intent.intentKey, "FAILED", "Source observations expired before publication");
+        console.warn(`Skipped stale publish intent ${intent.intentKey}`);
+        continue;
+      }
+      eligible.push(intent);
+    }
+    if (eligible.length === 0) return;
+
+    const bucketTs = Math.min(...eligible.map((intent) => intent.bucketTs));
+    const batch = eligible.filter((intent) => intent.bucketTs === bucketTs);
+    try {
+      if (batch.some((intent) => intent.attempts > 0)) this.metrics.retries += 1;
+      await this.submitBatch(artifact, batch);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Unknown batch submission error";
+      console.error(`Could not publish price batch ${bucketTs}: ${message}`);
+      const attempts = Math.max(...batch.map((intent) => intent.attempts));
+      await this.database.markBatchIntentState(
+        batch.map((intent) => intent.intentKey),
+        attempts >= 4 ? "FAILED" : "EXPIRED",
+        message,
+      );
     }
   }
 
-  private async reconcileIntent(intent: PublishIntent): Promise<void> {
-    if (!intent.txHash || !intent.txXdr) {
-      await this.database.markIntentState(intent.intentKey, "EXPIRED", "Submitted intent is missing its transaction hash or XDR");
-      return;
+  private async reconcileBatch(batch: readonly PublishIntent[]): Promise<void> {
+    const first = batch[0];
+    if (!first?.txHash || !first.txXdr) throw new Error("Submitted batch is missing its transaction hash or XDR");
+    if (batch.some((intent) => intent.txXdr !== first.txXdr)) {
+      throw new Error(`Submitted batch ${first.txHash} contains mismatched transaction XDRs`);
     }
-    const response = await this.server.getTransaction(intent.txHash);
+    const intentKeys = batch.map((intent) => intent.intentKey);
+    const response = await this.server.getTransaction(first.txHash);
     if (response.status === rpc.Api.GetTransactionStatus.SUCCESS) {
-      await this.database.markIntentState(intent.intentKey, "CONFIRMED");
-      console.info(`Confirmed ${intent.intentKey} (${intent.txHash})`);
+      await this.database.confirmBatchAndPrune(intentKeys);
+      console.info(`Confirmed price batch (${batch.length} assets, ${first.txHash})`);
       return;
     }
     if (response.status === rpc.Api.GetTransactionStatus.FAILED) {
-      await this.database.markIntentState(intent.intentKey, "FAILED", "Transaction failed on-chain");
-      console.error(`Transaction failed on-chain for ${intent.intentKey}`);
+      await this.database.markBatchIntentState(intentKeys, "FAILED", "Price batch transaction failed on-chain");
+      console.error(`Price batch transaction failed on-chain (${first.txHash})`);
       return;
     }
     if (response.status === rpc.Api.GetTransactionStatus.NOT_FOUND) {
-      const asset = this.assets.find((item) => item.id === intent.assetId);
-      if (!asset || Math.floor(Date.now() / 1000) - intent.sourceObservedAt > asset.maxAgeSec) {
-        await this.database.markIntentState(intent.intentKey, "FAILED", "Source observations expired before transaction inclusion");
+      const nowSec = Math.floor(Date.now() / 1000);
+      const staleIntent = batch.find((intent) => {
+        const asset = this.assets.find((item) => item.id === intent.assetId);
+        return !asset || nowSec - intent.sourceObservedAt > asset.maxAgeSec;
+      });
+      if (staleIntent) {
+        await this.database.markBatchIntentState(
+          intentKeys,
+          "FAILED",
+          `Source observations expired before transaction inclusion (${staleIntent.intentKey})`,
+        );
         return;
       }
-      const transaction = TransactionBuilder.fromXDR(intent.txXdr, NETWORK_PASSPHRASE);
+      const transaction = TransactionBuilder.fromXDR(first.txXdr, NETWORK_PASSPHRASE);
       this.metrics.retries += 1;
       const resend = await this.server.sendTransaction(transaction);
       if (resend.status === "ERROR") {
-        await this.database.markIntentState(intent.intentKey, "EXPIRED", "Transaction was not found and could not be resubmitted");
+        const message = rpcRejection(resend);
+        await this.database.markBatchIntentState(intentKeys, "FAILED", message);
+        console.error(message);
+      } else {
+        console.info(`Resubmitted price batch ${first.txHash} (${resend.status})`);
       }
     }
   }

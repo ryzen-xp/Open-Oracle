@@ -84,6 +84,10 @@ export class Database {
       await client.query("BEGIN");
       for (const point of result.points) {
         await client.query(
+          "DELETE FROM provider_errors WHERE round_bucket = $1 AND provider_id = $2 AND asset_id = $3",
+          [roundBucket, point.providerId, point.assetId],
+        );
+        await client.query(
           `INSERT INTO provider_observations
             (round_bucket, provider_id, asset_id, price, observed_at, fetched_at)
            VALUES ($1, $2, $3, $4, $5, $6)
@@ -123,6 +127,27 @@ export class Database {
     } finally {
       client.release();
     }
+  }
+
+  async getProviderObservations(providerId: string, roundBucket: number): Promise<PriceObservation[]> {
+    const { rows } = await this.pool.query<{
+      asset_id: string;
+      price: string;
+      observed_at: string;
+      fetched_at: string;
+      provider_id: string;
+    }>(
+      `SELECT asset_id, price::text AS price, observed_at, fetched_at, provider_id
+       FROM provider_observations WHERE provider_id = $1 AND round_bucket = $2`,
+      [providerId, roundBucket],
+    );
+    return rows.map((row) => ({
+      assetId: row.asset_id,
+      price: row.price,
+      observedAt: Number(row.observed_at),
+      fetchedAt: Number(row.fetched_at),
+      providerId: row.provider_id,
+    }));
   }
 
   async saveRound(decision: RoundDecision): Promise<void> {
@@ -233,12 +258,110 @@ export class Database {
     }));
   }
 
-  async markSubmitted(intent: PublishIntent, txHash: string, txXdr: string): Promise<void> {
-    await this.pool.query(
-      `UPDATE publish_intents SET state = 'SUBMITTED', tx_hash = $2, tx_xdr = $3,
-        attempts = attempts + 1, updated_at = NOW() WHERE intent_key = $1`,
-      [intent.intentKey, txHash, txXdr],
+  async markBatchSubmitted(intentKeys: readonly string[], txHash: string, txXdr: string): Promise<void> {
+    if (intentKeys.length === 0) throw new Error("Cannot submit an empty publish batch");
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const { rowCount } = await client.query(
+        `UPDATE publish_intents SET state = 'SUBMITTED', tx_hash = $2, tx_xdr = $3,
+          attempts = attempts + 1, updated_at = NOW()
+         WHERE intent_key = ANY($1::text[]) AND state IN ('PENDING', 'EXPIRED')`,
+        [intentKeys, txHash, txXdr],
+      );
+      if (rowCount !== intentKeys.length) {
+        throw new Error(`Expected to mark ${intentKeys.length} batch intents submitted, updated ${rowCount ?? 0}`);
+      }
+      await client.query("COMMIT");
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  async confirmBatchAndPrune(intentKeys: readonly string[]): Promise<void> {
+    if (intentKeys.length === 0) throw new Error("Cannot confirm an empty publish batch");
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const { rowCount } = await client.query(
+        `UPDATE publish_intents SET state = 'CONFIRMED', last_error = NULL, updated_at = NOW()
+         WHERE intent_key = ANY($1::text[]) AND state = 'SUBMITTED'`,
+        [intentKeys],
+      );
+      if (rowCount !== intentKeys.length) {
+        throw new Error(`Expected to confirm ${intentKeys.length} batch intents, updated ${rowCount ?? 0}`);
+      }
+
+      const { rows } = await client.query<{ bucket_ts: string }>(
+        "SELECT MAX(bucket_ts)::text AS bucket_ts FROM publish_intents WHERE intent_key = ANY($1::text[])",
+        [intentKeys],
+      );
+      const bucketTs = Number(rows[0]?.bucket_ts);
+      if (!Number.isSafeInteger(bucketTs) || bucketTs <= 0) {
+        throw new Error("Confirmed batch has an invalid bucket timestamp");
+      }
+
+      await client.query("DELETE FROM provider_observations WHERE round_bucket < $1", [bucketTs]);
+      await client.query("DELETE FROM provider_errors WHERE round_bucket < $1", [bucketTs]);
+      await client.query(
+        `DELETE FROM publish_intents older
+         WHERE older.state = 'CONFIRMED' AND EXISTS (
+           SELECT 1 FROM publish_intents newer
+           WHERE newer.asset_id = older.asset_id AND newer.state = 'CONFIRMED'
+             AND newer.bucket_ts > older.bucket_ts
+         )`,
+      );
+      await client.query(
+        `WITH keep_rounds AS (
+           SELECT id FROM (
+             SELECT DISTINCT ON (asset_id) id FROM rounds ORDER BY asset_id, bucket_ts DESC
+           ) latest_round
+           UNION
+           SELECT id FROM (
+             SELECT DISTINCT ON (asset_id) id FROM rounds
+             WHERE decision = 'HOLD' ORDER BY asset_id, bucket_ts DESC
+           ) latest_hold
+           UNION
+           SELECT id FROM (
+             SELECT DISTINCT ON (r.asset_id) r.id FROM rounds r
+             JOIN publish_intents i ON i.asset_id = r.asset_id AND i.bucket_ts = r.bucket_ts
+             WHERE i.state = 'CONFIRMED' ORDER BY r.asset_id, r.bucket_ts DESC
+           ) latest_confirmed
+         )
+         DELETE FROM rounds r WHERE NOT EXISTS (
+           SELECT 1 FROM keep_rounds k WHERE k.id = r.id
+         )`,
+      );
+      await client.query("COMMIT");
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  async markBatchIntentState(
+    intentKeys: readonly string[],
+    state: PublishIntent["state"],
+    error?: string,
+  ): Promise<void> {
+    if (intentKeys.length === 0) return;
+    const { rowCount } = await this.pool.query(
+      `UPDATE publish_intents SET state = $2, last_error = $3,
+        attempts = CASE WHEN $2 = 'EXPIRED' THEN attempts + 1 ELSE attempts END,
+        next_attempt_at = CASE WHEN $2 = 'EXPIRED'
+          THEN NOW() + LEAST(INTERVAL '5 minutes', INTERVAL '5 seconds' * POWER(2, attempts + 1))
+          ELSE next_attempt_at END,
+        updated_at = NOW() WHERE intent_key = ANY($1::text[])`,
+      [intentKeys, state, error?.slice(0, 1000) ?? null],
     );
+    if (rowCount !== intentKeys.length) {
+      throw new Error(`Expected to update ${intentKeys.length} batch intents, updated ${rowCount ?? 0}`);
+    }
   }
 
   async markIntentState(intentKey: string, state: PublishIntent["state"], error?: string): Promise<void> {

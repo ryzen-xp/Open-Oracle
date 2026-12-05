@@ -26,18 +26,14 @@ function point(providerId: string, price: string, observedAt = 599): PricePoint 
   return { assetId: "USDY", providerId, price, observedAt, fetchedAt: 600 };
 }
 
-test("starter watchlist covers the requested RWA markets with independent source mappings", async () => {
+test("asset registry covers at least 20 RWA markets with independent source mappings", async () => {
   const assets = await loadAssets("./service/config/assets.json");
-  assert.deepEqual(assets.map((asset) => asset.id), [
-    "USDY",
-    "USYC",
-    "OUSG",
-    "PAXG",
-    "XAUT",
-    "TBILL",
-    "CETES",
-    "RNVDA",
-  ]);
+  assert.ok(assets.length >= 20);
+  assert.ok(assets.some((asset) => asset.id === "XAUM"));
+  assert.ok(assets.some((asset) => asset.id === "SPYX"));
+  assert.ok(assets.some((asset) => asset.id === "QQQX"));
+  assert.ok(assets.some((asset) => asset.id === "AAPLX"));
+  assert.ok(assets.some((asset) => asset.id === "TSLAX"));
   assert.ok(assets.every((asset) => asset.sources.length >= 2 && asset.minSources >= 2));
 });
 

@@ -23,7 +23,7 @@ async function main(): Promise<void> {
   const shutdown = async (): Promise<void> => {
     if (shuttingDown) return;
     shuttingDown = true;
-    worker?.stop();
+    await worker?.stop();
     await artifacts?.close();
     if (api) await api.close();
     await database.close();
