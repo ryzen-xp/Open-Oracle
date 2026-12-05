@@ -23,6 +23,9 @@ export default defineConfig({
       networkPassphrase: "Public Global Stellar Network ; September 2015",
     },
   },
+  frontend: {
+    bindingsOutput: "./service/src/contracts/generated",
+  },
   postDeployRead: [
     {
       contract: "oracle",
