@@ -1,0 +1,10 @@
+{
+  "project": "Open-Oracle",
+  "networks": {
+    "testnet": {
+      "contracts": {},
+      "dependencyGraph": {}
+    }
+  },
+  "version": 2
+}

@@ -1,0 +1,17 @@
+{
+  "name": "Open-Oracle",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "ctg build oracle",
+    "deploy": "ctg deploy oracle --source ${CAATINGA_SOURCE:-alice}",
+    "doctor": "ctg doctor",
+    "test": "cargo test --manifest-path contracts/oracle/Cargo.toml",
+    "read:version": "ctg read oracle.version --network testnet"
+  },
+  "devDependencies": {
+    "@caatinga/cli": "^3.14.1",
+    "@caatinga/core": "^3.14.1"
+  }
+}
