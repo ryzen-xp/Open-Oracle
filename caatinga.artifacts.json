@@ -2,8 +2,31 @@
   "project": "Open-Oracle",
   "networks": {
     "testnet": {
-      "contracts": {},
-      "dependencyGraph": {}
+      "contracts": {
+        "oracle": {
+          "contractId": "CBXYFB5XSDRDRMZ5MBICL226IYUZEFSJI6QVS527ZT2JXYQJU6GYJ4RW",
+          "wasmHash": "5c5f3a23d5d1dffe3cc78af6c803144e8f222961ac1de19cab42e0de94f91efa",
+          "deployedAt": "2026-12-05T10:04:40.296Z",
+          "sourcePath": "./contracts/oracle",
+          "wasmPath": "./contracts/oracle/target/wasm32v1-none/release/oracle.wasm",
+          "dependencies": [],
+          "resolvedDeployArgs": {
+            "admin": "GCJGOM2HPJGHEAGVFGIFN7SVTGWOZIH27E7JL7Q4D4VVIC4NZ7UK2VRK",
+            "publisher": "GCJGOM2HPJGHEAGVFGIFN7SVTGWOZIH27E7JL7Q4D4VVIC4NZ7UK2VRK"
+          },
+          "metadata": {
+            "gitCommit": "e2480f70f6e6ba9b6d4d873f6fdc3ae07730b9fd",
+            "rustcVersion": "rustc 1.100.0 (0ef1bc386 2026-11-09)",
+            "caatingaVersion": "3.14.1",
+            "network": "testnet",
+            "timestamp": "2026-12-05T10:04:40.295Z",
+            "checksum": "5c5f3a23d5d1dffe3cc78af6c803144e8f222961ac1de19cab42e0de94f91efa"
+          }
+        }
+      },
+      "dependencyGraph": {
+        "oracle": []
+      }
     }
   },
   "version": 2

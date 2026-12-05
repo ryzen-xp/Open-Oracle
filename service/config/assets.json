@@ -1,0 +1,115 @@
+{
+  "assets": [
+    {
+      "id": "USDY",
+      "name": "Ondo US Dollar Yield",
+      "assetClass": "rwa",
+      "minSources": 2,
+      "maxAgeSec": 900,
+      "maxDeviationPct": "2",
+      "maxRoundChangePct": "5",
+      "sources": [
+        { "provider": "coingecko", "coinId": "ondo-us-dollar-yield" },
+        { "provider": "coinpaprika", "coinId": "usdy-ondo-us-dollar-yield" },
+        { "provider": "defillama", "coin": "ethereum:0x96f6ef951840721adbf46ac996b59e0235cb985c" }
+      ]
+    },
+    {
+      "id": "USYC",
+      "name": "Circle USYC",
+      "assetClass": "rwa",
+      "minSources": 2,
+      "maxAgeSec": 900,
+      "maxDeviationPct": "2",
+      "maxRoundChangePct": "5",
+      "sources": [
+        { "provider": "coingecko", "coinId": "hashnote-usyc" },
+        { "provider": "defillama", "coin": "ethereum:0x136471a34f6ef19fe571effc1ca711fdb8e49f2b" }
+      ]
+    },
+    {
+      "id": "OUSG",
+      "name": "Ondo Short-Term U.S. Government Treasuries",
+      "assetClass": "rwa",
+      "minSources": 2,
+      "maxAgeSec": 900,
+      "maxDeviationPct": "2",
+      "maxRoundChangePct": "5",
+      "sources": [
+        { "provider": "coingecko", "coinId": "ousg" },
+        { "provider": "defillama", "coin": "ethereum:0x1b19c19393e2d034d8ff31ff34c81252fcbbee92" }
+      ]
+    },
+    {
+      "id": "PAXG",
+      "name": "PAX Gold",
+      "assetClass": "rwa",
+      "minSources": 2,
+      "maxAgeSec": 900,
+      "maxDeviationPct": "2",
+      "maxRoundChangePct": "10",
+      "sources": [
+        { "provider": "coingecko", "coinId": "pax-gold" },
+        { "provider": "coinpaprika", "coinId": "paxg-pax-gold" },
+        { "provider": "defillama", "coin": "ethereum:0x45804880de22913dafe09f4980848ece6ecbaf78" },
+        { "provider": "coinbase", "product": "PAXG" },
+        { "provider": "kraken", "pair": "PAXGUSD" }
+      ]
+    },
+    {
+      "id": "XAUT",
+      "name": "Tether Gold",
+      "assetClass": "rwa",
+      "minSources": 2,
+      "maxAgeSec": 900,
+      "maxDeviationPct": "2",
+      "maxRoundChangePct": "10",
+      "sources": [
+        { "provider": "coingecko", "coinId": "tether-gold" },
+        { "provider": "coinpaprika", "coinId": "xaut-tether-gold" },
+        { "provider": "defillama", "coin": "ethereum:0x68749665ff8d2d112fa859aa293f07a622782f38" },
+        { "provider": "kraken", "pair": "XAUTUSD" }
+      ]
+    },
+    {
+      "id": "TBILL",
+      "name": "OpenEden TBILL",
+      "assetClass": "rwa",
+      "minSources": 2,
+      "maxAgeSec": 3600,
+      "maxDeviationPct": "2",
+      "maxRoundChangePct": "5",
+      "sources": [
+        { "provider": "coingecko", "coinId": "openeden-tbill" },
+        { "provider": "defillama", "coin": "ethereum:0xdd50c053c096cb04a3e3362e2b622529ec5f2e8a" }
+      ]
+    },
+    {
+      "id": "CETES",
+      "name": "Etherfuse CETES",
+      "assetClass": "rwa",
+      "minSources": 2,
+      "maxAgeSec": 3600,
+      "maxDeviationPct": "2",
+      "maxRoundChangePct": "5",
+      "sources": [
+        { "provider": "coingecko", "coinId": "cetes" },
+        { "provider": "coinpaprika", "coinId": "cetes-cetes-tokenized-stablebonds-etherfuse" },
+        { "provider": "defillama", "coin": "base:0x834df4c1d8f51be24322e39e4766697be015512f" }
+      ]
+    },
+    {
+      "id": "RNVDA",
+      "name": "NVIDIA Tokenized Stock (Reality)",
+      "assetClass": "rwa",
+      "minSources": 2,
+      "maxAgeSec": 900,
+      "maxDeviationPct": "3",
+      "maxRoundChangePct": "20",
+      "sources": [
+        { "provider": "coingecko", "coinId": "nvidia-rstock-2" },
+        { "provider": "defillama", "coin": "arbitrum:0x0a85b6ebe3c150a1979a65656e304033d62b1e12" }
+      ]
+    }
+  ]
+}

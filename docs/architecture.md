@@ -51,7 +51,7 @@ Open-Oracle collects prices from free public data providers, validates and aggre
 | Publisher | Submit transactions, track their state, reconcile after crashes |
 | Artifact watcher | Resolve contract ID and WASM hash from Caatinga artifacts, detect lifecycle changes |
 | API | Expose prices, history, health and metrics |
-| Postgres | Observations, round decisions, publish intents, contract epochs |
+| Postgres | Observations, provider errors, round decisions, publish intents, contract epochs |
 
 ## 3. Round lifecycle
 
@@ -71,7 +71,7 @@ A failed provider never fails the round. A failed asset never fails the other as
 Every data source implements one interface. The engine knows nothing about specific providers.
 
 ```ts
-export type AssetClass = 'crypto' | 'stablecoin' | 'rwa-nav' | 'commodity';
+export type AssetClass = 'crypto' | 'stablecoin' | 'rwa' | 'commodity';
 
 export interface PricePoint {
   assetId: string;      // canonical id, e.g. XLM, USDC, USDY, XAU
@@ -89,11 +89,8 @@ export interface AdapterResult {
 
 export interface ProviderAdapter {
   readonly id: string;
-  readonly kind: 'http' | 'onchain' | 'reference';
-  readonly supports: string[];                 // canonical asset ids
-  readonly limits: { rpm: number; timeoutMs: number };
-  fetch(assetIds: string[], ctx: FetchContext): Promise<AdapterResult>;
-  health(): ProviderHealth;
+  readonly supports: readonly string[];
+  fetch(assetIds: readonly string[], timeoutMs: number): Promise<AdapterResult>;
 }
 ```
 
@@ -101,63 +98,55 @@ export interface ProviderAdapter {
 
 - Return partial results with per-asset errors instead of throwing for one bad asset.
 - Keep the symbol mapping (canonical id to provider id) inside the adapter.
-- Respect `limits.rpm` through the shared rate limiter, not ad hoc sleeps.
+- Respect provider rate limits through the adapter request pacer.
 - Never log API keys or full request URLs that contain them.
-- Parse prices as strings and convert with a decimal library, never with floating point.
+- Parse price values as decimal strings and convert with bigint arithmetic, never with floating point.
 
-Adapters are registered in one file (`providers/index.ts`) and enabled per asset in the asset registry.
+Provider adapters are implemented in `service/src/providers.ts` and enabled per asset in `service/config/assets.json`.
 
 ## 5. Provider catalog (initial)
 
-Status column shows what was confirmed while writing this document. Verify every endpoint, rate limit and regional availability from your own server before relying on it.
+Verify every endpoint, rate limit and regional availability from your own server before relying on it.
 
 | Provider | Assets | Auth | Freshness | Notes |
 | --- | --- | --- | --- | --- |
-| CoinGecko | Crypto, gold tokens (PAXG, XAUT) | Free demo key (verify) | About 1 minute | Not verified here |
-| Exchange public ticker 1 (e.g. Binance) | Crypto | None (verify) | Seconds | Availability varies by region |
-| Exchange public ticker 2 (e.g. Kraken) | Crypto | None (verify) | Seconds | Second independent source for crypto |
+| CoinGecko | Listed token IDs | Optional free demo key; keyless endpoint may be rate-limited | About 1 minute | Implemented through simple-price API |
+| CoinPaprika | Assets listed in its catalog | None for free ticker API | About 5 minutes | Implemented; asset coverage varies |
+| DefiLlama | Supported-chain token contracts listed by the price API | None | Recent on-chain market price | Implemented for configured contract addresses |
+| Coinbase Spot | Products available through its public spot-price API | None | Request time | Implemented where the product is supported |
+| Kraken | USD spot markets | None for public ticker | Seconds | Implemented where the pair is supported |
+
+Candidate adapters below are not currently enabled in the service:
+
 | Ondo USDY oracle (EVM read) | USDY NAV | Free EVM RPC URL | On-chain | Read-only call; find the oracle address in Ondo docs and verify |
 | API Ninjas metals | XAU | Free key | Last daily close on free tier | Needs a market-hours rule and a long staleness limit |
 | US Treasury FiscalData | T-bill reference rates | None | Daily | Reference rates only, not token prices |
 | Centrifuge GraphQL | Private-credit pool tokens | None | Indexed, with lag | Optional third RWA source |
 | mock-flaky | Any | None | Configurable | Test only; forces failures for demos |
 
+The initial backend uses a configurable watchlist in `service/config/assets.json`. It includes USDY, USYC, OUSG, PAXG, XAUT, OpenEden TBILL, Etherfuse CETES, and Reality's RNVDA tokenized stock. The configured valuation policy is secondary-market price; these feeds are not issuer NAVs. Sources are enabled per asset because free API coverage is not uniform. CETES is currently skipped if its public sources diverge beyond the configured 2% deviation threshold.
+
 ## 6. Asset registry
 
-Assets and their rules live in configuration, not code. Numbers below are starting points to tune, not recommendations.
+Assets and their rules live in configuration, not code. The running watchlist is `service/config/assets.json`; add a canonical symbol, provider-specific IDs or contract addresses, a minimum independent-source quorum, and validation rules. Numbers below are starting points to tune, not recommendations.
 
-```yaml
-assets:
-  XLM:
-    class: crypto
-    decimals: 14
-    providers: [coingecko, exchange1, exchange2]
-    minSources: 2
-    maxAgeSec: 120
-    maxDeviationPct: 2
-    maxRoundChangePct: 10
-  USDC:
-    class: stablecoin
-    decimals: 14
-    providers: [coingecko, exchange1]
-    minSources: 2
-    maxAgeSec: 120
-    depeg: { peg: 1.0, warnPct: 0.5, haltPct: 3 }
-  USDY:
-    class: rwa-nav
-    decimals: 14
-    providers: [ondo-usdy]
-    minSources: 1
-    maxAgeSec: 90000
-    maxRoundChangePct: 1
-  XAU:
-    class: commodity
-    decimals: 14
-    providers: [apininjas-gold, coingecko]
-    minSources: 1
-    maxAgeSec: 93600
-    marketHours: metals
+```json
+{
+  "id": "TOKEN",
+  "name": "Tokenized asset name",
+  "assetClass": "rwa",
+  "minSources": 2,
+  "maxAgeSec": 900,
+  "maxDeviationPct": "2",
+  "maxRoundChangePct": "5",
+  "sources": [
+    { "provider": "coingecko", "coinId": "provider-coin-id" },
+    { "provider": "defillama", "coin": "ethereum:0xTokenContractAddress" }
+  ]
+}
 ```
+
+Set `minSources` to one only when there is no second verified source; such a published decision is marked with the `single_source` flag.
 
 The decimals value is the contract's fixed-point scale. Choose it once, document it, and keep it identical in the contract and the config.
 
@@ -174,12 +163,12 @@ Rules apply in this order for each asset:
 
 1. Drop failed or missing observations.
 2. Drop observations older than `maxAgeSec` for the asset class.
-3. Drop non-positive prices and prices outside configured sanity bounds.
+3. Drop non-positive or malformed prices.
 4. Compute the median, then drop observations further than `maxDeviationPct` from it.
-5. If fewer than `minSources` remain, decide SKIP with reason `insufficient_sources`.
+5. If fewer than `minSources` remain, decide SKIP with reason `insufficient_sources` or `sources_disagree`.
 6. Aggregate with the median of the remaining values.
 7. Compare with the last published price. If the change exceeds `maxRoundChangePct`, decide HOLD and require confirmation in the next round before publishing.
-8. For stablecoins, compute deviation from the peg. Publish the observed value (never clamp it to the peg) and set a depeg flag at `warnPct`. Halt publishing at `haltPct` and alert.
+8. A single-source decision is tagged `single_source`. Its intent is discarded if its accepted source timestamp expires before publishing.
 
 Every decision is stored with its inputs and reason, which makes failure behaviour provable from the database.
 

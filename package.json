@@ -2,16 +2,34 @@
   "name": "Open-Oracle",
   "version": "0.1.0",
   "private": true,
+  "engines": {
+    "node": ">=20"
+  },
   "type": "module",
   "scripts": {
     "build": "ctg build oracle",
     "deploy": "ctg deploy oracle --source ${CAATINGA_SOURCE:-alice}",
     "doctor": "ctg doctor",
     "test": "cargo test --manifest-path contracts/oracle/Cargo.toml",
+    "service:dev": "tsx --tsconfig service/tsconfig.json service/src/index.ts",
+    "service:build": "tsc --project service/tsconfig.json",
+    "service:start": "node service/dist/src/index.js",
+    "service:test": "tsx --test --tsconfig service/tsconfig.json service/src/*.test.ts",
     "read:version": "ctg read oracle.version --network testnet"
   },
   "devDependencies": {
     "@caatinga/cli": "^3.14.1",
-    "@caatinga/core": "^3.14.1"
+    "@caatinga/core": "^3.14.1",
+    "@types/node": "^22.10.2",
+    "@types/pg": "^8.11.10",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2"
+  },
+  "dependencies": {
+    "@stellar/stellar-sdk": "^17.5.0",
+    "buffer": "^6.0.3",
+    "dotenv": "^16.4.7",
+    "fastify": "^5.2.1",
+    "pg": "^8.13.1"
   }
 }
