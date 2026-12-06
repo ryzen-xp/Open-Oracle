@@ -83,7 +83,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     SOROBAN_RPC_URL: readUrl(env, "SOROBAN_RPC_URL", "https://soroban-testnet.stellar.org"),
     CAATINGA_ARTIFACTS_PATH: readString(env, "CAATINGA_ARTIFACTS_PATH", "./caatinga.artifacts.json"),
     ASSETS_CONFIG_PATH: readString(env, "ASSETS_CONFIG_PATH", "./service/config/assets.json"),
-    ROUND_INTERVAL_SEC: readInteger(env, "ROUND_INTERVAL_SEC", 300, 30, 86400),
+    ROUND_INTERVAL_SEC: readInteger(env, "ROUND_INTERVAL_SEC", 1800, 30, 86400),
     AUTO_REGISTER_ASSETS: autoRegisterAssets,
     COINGECKO_API_BASE: readUrl(env, "COINGECKO_API_BASE", "https://api.coingecko.com/api/v3"),
     COINPAPRIKA_API_BASE: readUrl(env, "COINPAPRIKA_API_BASE", "https://api.coinpaprika.com/v1"),

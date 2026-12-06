@@ -143,8 +143,8 @@ export class Database {
     await this.pool.query(
       `DELETE FROM in_flight_batch
        WHERE state IN ('CONFIRMED', 'FAILED')
-         AND id NOT IN (
-           SELECT id FROM in_flight_batch
+         AND batch_id NOT IN (
+           SELECT batch_id FROM in_flight_batch
            WHERE state IN ('CONFIRMED', 'FAILED')
            ORDER BY updated_at DESC LIMIT $1
          )`,
