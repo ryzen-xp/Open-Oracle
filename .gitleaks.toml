@@ -1,0 +1,20 @@
+# gitleaks configuration for Open-Oracle.
+# Defaults cover most secret patterns; this file adds project-specific rules.
+
+title = "Open-Oracle gitleaks config"
+
+[extend]
+# Use the default upstream ruleset as a base.
+useDefault = true
+
+[[rules]]
+id = "stellar-secret-key"
+description = "Stellar Ed25519 secret key"
+regex = '''S[A-Z2-7]{55}'''
+tags = ["stellar", "key"]
+
+[[rules]]
+id = "stellar-secret-key-env"
+description = "Stellar secret key in env assignment"
+regex = '''(?i)(publisher|admin|secret)[_\-]?(key|secret)\s*=\s*S[A-Z2-7]{55}'''
+tags = ["stellar", "key", "env"]
