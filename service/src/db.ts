@@ -45,6 +45,10 @@ export class Database {
   async initialize(): Promise<void> {
     const schema = await readSchema();
     await this.pool.query(schema);
+    // Idempotent migrations for columns added after the initial deploy.
+    await this.pool.query(
+      "ALTER TABLE contract_epochs ADD COLUMN IF NOT EXISTS contract_version INTEGER",
+    );
   }
 
   async close(): Promise<void> {
