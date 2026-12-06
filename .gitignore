@@ -6,3 +6,6 @@ service/dist/
 .env
 .env.*
 !.env.example
+
+# Soroban test snapshots are regenerated on each test run
+contracts/oracle/test_snapshots/

@@ -30,4 +30,6 @@ pub trait AdminControls {
     fn add_asset(env: Env, asset: Asset);
     fn remove_asset(env: Env, asset: Asset);
     fn upgrade(env: Env, new_wasm_hash: BytesN<32>);
+    // Appended in v3.
+    fn set_paused(env: Env, paused: bool);
 }

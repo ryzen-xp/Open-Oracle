@@ -1,7 +1,7 @@
 use super::*;
-use constants::{DECIMALS, MAX_HISTORY, RESOLUTION, VERSION};
+use constants::{DECIMALS, MAX_RECORDS, PRICE_TTL_LEDGERS, RESOLUTION, VERSION};
 use interface::{AdminControlsClient, PriceFeedClient, PriceWriterClient};
-use soroban_sdk::testutils::Address as _;
+use soroban_sdk::testutils::{Address as _, Ledger};
 use soroban_sdk::vec;
 use types::{Asset, PriceUpdate};
 
@@ -57,14 +57,113 @@ fn publish_read_roundtrip() {
     assert_eq!(last.timestamp, 300);
 
     c.writer.set_price(&x, &1_235_000_000_000_00, &600);
-    let p = c.feed.price(&x, &750).unwrap(); // falls back to the 600 bucket
+    let p = c.feed.price(&x, &750).unwrap(); // aligned to 600, found directly
     assert_eq!(p.timestamp, 600);
 
-    let hist = c.feed.prices(&x, &10).unwrap();
+    // Before any data: no Last yet for a fresh asset — price() returns None
+    let fresh = Asset::Other(symbol_short!("FRSH"));
+    c.admin.add_asset(&fresh);
+    assert!(c.feed.price(&fresh, &300).is_none());
+    assert!(c.feed.lastprice(&fresh).is_none());
+}
+
+#[test]
+fn prices_walk_back_with_gaps() {
+    // Write at t=300, t=900 (gap at 600) then ask for 3 records.
+    let (_env, _admin, _pub, c) = setup();
+    let x = xlm();
+    c.admin.add_asset(&x);
+    c.writer.set_price(&x, &100, &300);
+    c.writer.set_price(&x, &200, &900);
+
+    let hist = c.feed.prices(&x, &3).unwrap();
+    // Should return both entries even with the gap, oldest first.
     assert_eq!(hist.len(), 2);
     assert_eq!(hist.get(0).unwrap().timestamp, 300);
+    assert_eq!(hist.get(1).unwrap().timestamp, 900);
+}
 
-    assert!(c.feed.price(&x, &299).is_none()); // before any data
+#[test]
+fn prices_capped_at_max_records() {
+    let (env, _admin, _pub, c) = setup();
+    env.cost_estimate().budget().reset_unlimited();
+    let x = xlm();
+    c.admin.add_asset(&x);
+    // Write MAX_RECORDS + 5 entries, all sequential.
+    for i in 1..=(MAX_RECORDS + 5) {
+        c.writer.set_price(&x, &(i as i128 * 100), &(i as u64 * RESOLUTION as u64));
+    }
+    let hist = c.feed.prices(&x, &(MAX_RECORDS * 2)).unwrap();
+    assert_eq!(hist.len(), MAX_RECORDS);
+    // Most-recent MAX_RECORDS entries should be returned.
+    let first = hist.get(0).unwrap();
+    assert_eq!(first.timestamp, 6 * RESOLUTION as u64); // oldest of the returned window
+}
+
+#[test]
+fn price_lookback_across_gap() {
+    // After an expired bucket, price() should walk back and find an older one.
+    let (_env, _admin, _pub, c) = setup();
+    let x = xlm();
+    c.admin.add_asset(&x);
+    c.writer.set_price(&x, &500, &300);
+    // Request timestamp 1200: 300 is 3 steps back, within MAX_LOOKBACK_BUCKETS.
+    let found = c.feed.price(&x, &1200).unwrap();
+    assert_eq!(found.timestamp, 300);
+}
+
+#[test]
+fn temp_price_expiry_does_not_allow_stale_rewrite() {
+    // After a Price entry expires, lastprice returns None but Last still
+    // blocks a stale rewrite (timestamp <= Last is skipped silently).
+    let (env, _admin, _pub, c) = setup();
+    env.cost_estimate().budget().reset_unlimited();
+    let x = xlm();
+    c.admin.add_asset(&x);
+    c.writer.set_price(&x, &100, &300);
+
+    // Advance ledger past PRICE_TTL so the temporary entry expires.
+    env.ledger().with_mut(|li| {
+        li.sequence_number += PRICE_TTL_LEDGERS + 1;
+    });
+
+    // The temp Price is gone; lastprice returns None.
+    assert!(c.feed.lastprice(&x).is_none());
+
+    // But Last(asset) still records ts=300, so a write at ts=300 is skipped.
+    c.writer.set_price(&x, &999, &300); // returns () — no panic means no error
+    assert!(c.feed.lastprice(&x).is_none()); // still None; the write was skipped
+
+    // A newer write succeeds.
+    c.writer.set_price(&x, &999, &600);
+    assert_eq!(c.feed.lastprice(&x).unwrap().price, 999);
+}
+
+#[test]
+fn pause_blocks_writes_and_unpause_restores() {
+    let (_env, _admin, _pub, c) = setup();
+    let x = xlm();
+    c.admin.add_asset(&x);
+
+    c.admin.set_paused(&true);
+    assert_eq!(
+        c.writer.try_set_price(&x, &100, &300),
+        Err(Ok(error::OracleError::Paused))
+    );
+    let empty: Vec<PriceUpdate> = Vec::new(&_env);
+    // empty batch is accepted even when paused (early return before pause check)
+    // — but a non-empty batch is rejected.
+    let batch = vec![&_env, PriceUpdate { asset: x.clone(), price: 100, timestamp: 300 }];
+    assert_eq!(
+        c.writer.try_set_prices(&batch),
+        Err(Ok(error::OracleError::Paused))
+    );
+    // empty batch returns Ok(0) regardless of pause state
+    assert_eq!(c.writer.set_prices(&empty), 0);
+
+    c.admin.set_paused(&false);
+    c.writer.set_price(&x, &100, &300);
+    assert_eq!(c.feed.lastprice(&x).unwrap().price, 100);
 }
 
 #[test]
@@ -140,6 +239,8 @@ fn error_codes() {
         c.writer.try_set_prices(&bad_asset),
         Err(Ok(error::OracleError::AssetNotRegistered))
     );
+    // Paused = 4, confirmed by numeric value
+    assert_eq!(error::OracleError::Paused as u32, 4);
 }
 
 #[test]
@@ -150,8 +251,9 @@ fn duplicate_and_stale_skipped() {
 
     c.writer.set_price(&x, &100, &300);
     c.writer.set_price(&x, &999, &300); // same bucket: skipped
-    c.writer.set_price(&x, &888, &0); // older bucket: skipped
+    c.writer.set_price(&x, &888, &0);   // older bucket: skipped
     assert_eq!(c.feed.lastprice(&x).unwrap().price, 100);
+    // prices() should still return exactly 1 entry
     assert_eq!(c.feed.prices(&x, &10).unwrap().len(), 1);
 }
 
@@ -159,10 +261,9 @@ fn duplicate_and_stale_skipped() {
 fn admin_two_step_rotation() {
     let (env, _admin, _pub, c) = setup();
     let new_admin = soroban_sdk::Address::generate(&env);
-
     let contract = c.base.address.clone();
 
-    // proposal alone does not change admin
+    // Proposal alone does not change admin.
     c.admin.transfer_admin(&new_admin);
     let old: soroban_sdk::Address =
         env.as_contract(&contract, || storage::admin(&env));
@@ -177,7 +278,6 @@ fn admin_two_step_rotation() {
 #[test]
 fn publisher_rotation() {
     let (env, _admin, _pub, c) = setup();
-    let _ = &env;
     let new_pub = soroban_sdk::Address::generate(&env);
     c.admin.set_publisher(&new_pub);
     let contract = c.base.address.clone();
@@ -201,22 +301,8 @@ fn asset_add_remove() {
     assert_eq!(list.len(), 1);
     assert!(list.contains(&x));
 
-    // removed asset can no longer be written
+    // Removed asset can no longer be written.
     assert!(c.writer.try_set_price(&u, &100, &300).is_err());
-}
-
-#[test]
-fn history_capped() {
-    let (env, _admin, _pub, c) = setup();
-    env.cost_estimate().budget().reset_unlimited();
-    let x = xlm();
-    c.admin.add_asset(&x);
-    for i in 1..=(MAX_HISTORY as u64 + 5) {
-        c.writer.set_price(&x, &(1000 + i as i128), &(i * RESOLUTION as u64));
-    }
-    let hist = c.feed.prices(&x, &(MAX_HISTORY * 2)).unwrap();
-    assert_eq!(hist.len(), MAX_HISTORY);
-    assert_eq!(hist.get(0).unwrap().timestamp, 6 * RESOLUTION as u64);
 }
 
 #[test]
@@ -230,7 +316,7 @@ fn writes_require_publisher_auth() {
     let admin_c = AdminControlsClient::new(&env, &contract);
     let x = xlm();
 
-    // no auth context at all: both admin and publisher calls must fail
+    // No auth context: both admin and publisher calls must fail.
     assert!(admin_c.try_add_asset(&x).is_err());
     assert!(writer.try_set_price(&x, &100, &300).is_err());
 
