@@ -1,9 +1,9 @@
 /// Fixed-point scale of stored prices; must match the service config.
 pub const DECIMALS: u32 = 14;
 /// Round length in seconds (bucket size for all timestamps).
-pub const RESOLUTION: u32 = 300;
+pub const RESOLUTION: u32 = 1800;
 /// Contract interface version; bump on every in-place upgrade.
-pub const VERSION: u32 = 3;
+pub const VERSION: u32 = 4;
 
 // Approximate ledger counts at ~5 s / ledger:
 /// Price(asset, bucket) lives in temporary storage. ~2 days.

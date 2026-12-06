@@ -5,7 +5,7 @@
       "contracts": {
         "oracle": {
           "contractId": "CBXYFB5XSDRDRMZ5MBICL226IYUZEFSJI6QVS527ZT2JXYQJU6GYJ4RW",
-          "wasmHash": "5c5f3a23d5d1dffe3cc78af6c803144e8f222961ac1de19cab42e0de94f91efa",
+          "wasmHash": "0e3030f07cd7e1b4a7a90963b5afea16aa4d4ca84bbdd44a9cc923a24b63606d",
           "deployedAt": "2026-12-05T10:04:40.296Z",
           "sourcePath": "./contracts/oracle",
           "wasmPath": "./contracts/oracle/target/wasm32v1-none/release/oracle.wasm",
@@ -19,8 +19,8 @@
             "rustcVersion": "rustc 1.100.0 (0ef1bc386 2026-11-09)",
             "caatingaVersion": "3.14.1",
             "network": "testnet",
-            "timestamp": "2026-12-05T10:04:40.295Z",
-            "checksum": "5c5f3a23d5d1dffe3cc78af6c803144e8f222961ac1de19cab42e0de94f91efa"
+            "timestamp": "2026-12-06T14:34:13.000Z",
+            "checksum": "0e3030f07cd7e1b4a7a90963b5afea16aa4d4ca84bbdd44a9cc923a24b63606d"
           }
         }
       },
