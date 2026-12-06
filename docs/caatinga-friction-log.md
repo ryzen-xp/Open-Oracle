@@ -70,10 +70,34 @@ Each entry has:
 
 **What happened:** The service detects upgrades by watching the artifacts file. There is no push notification, webhook, or event stream from Caatinga to signal that a deploy or upgrade completed.
 
-**Workaround:** File watcher on `caatinga.artifacts.json` with a short debounce works fine for local and Railway deployments where the artifacts file is on the same filesystem.
+**Workaround:** File watcher on `caatinga.artifacts.json` with a 150 ms debounce works fine for local and Railway deployments where the artifacts file is on the same filesystem.
 
 **Suggested fix:** A `ctg events` command or a webhook configuration in `caatinga.config.ts` would let remote services react to upgrades without needing filesystem access.
 
 ---
 
 _Log is updated as new friction is encountered. Last updated: 2026-12-05._
+
+---
+
+### 6. Bindings must be regenerated after every contract change
+
+**When:** Contract upgrade to v3 (added `set_paused`, changed storage layout).
+
+**What happened:** The generated TypeScript client in `service/src/contracts/generated/oracle/` does not automatically reflect new contract methods. After adding `set_paused` to the interface, the generated bindings had to be regenerated with `npx ctg build oracle` before the service could call the new method.
+
+**Workaround:** Run `npx ctg build oracle` as part of the upgrade workflow. The generated files are in `.gitignore` downstream guidance but are committed here for portability.
+
+**Suggested fix:** A post-deploy hook or a `ctg build` step in the upgrade workflow documentation would prevent this being missed.
+
+---
+
+### 7. Multisig signing source for ctg deploy — untested
+
+**When:** Phase 5 key management (admin multisig rotation).
+
+**What happened:** Whether `ctg deploy oracle --source <multisig-account-alias>` works with a multisig signing account (where multiple signatures are required) is untested. The `--source` flag takes a Stellar CLI identity alias, which typically controls a single key.
+
+**Workaround:** Upgrades may need to be done via `stellar contract invoke upgrade` with manual multi-signature assembly if `ctg deploy` does not support multisig sources.
+
+**Suggested fix:** Document whether `ctg deploy --source` supports multisig accounts, and add an example if so.

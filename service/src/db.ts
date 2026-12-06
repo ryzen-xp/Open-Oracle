@@ -36,6 +36,7 @@ export interface InFlightBatch {
 
 export class Database {
   readonly pool: pg.Pool;
+  private lockClient: pg.PoolClient | null = null;
 
   constructor(connectionString: string) {
     this.pool = new Pool({ connectionString, max: 10 });
@@ -47,25 +48,37 @@ export class Database {
   }
 
   async close(): Promise<void> {
+    if (this.lockClient) {
+      try { await this.lockClient.query("SELECT pg_advisory_unlock($1)", [LOCK_ID]); } catch { /* best-effort */ }
+      this.lockClient.release();
+      this.lockClient = null;
+    }
     await this.pool.end();
   }
 
+  /**
+   * Try to acquire the process-level advisory lock.
+   * We hold one dedicated connection for the lock for the entire process
+   * lifetime — pg advisory locks are session-scoped, so releasing the
+   * connection back to the pool would silently drop the lock.
+   */
   async withPublisherLock<T>(work: () => Promise<T>): Promise<{ locked: boolean; value?: T }> {
-    const client = await this.pool.connect();
-    try {
+    // Acquire the dedicated lock connection once and keep it forever.
+    if (!this.lockClient) {
+      const client = await this.pool.connect();
       const { rows } = await client.query<{ locked: boolean }>(
         "SELECT pg_try_advisory_lock($1) AS locked",
         [LOCK_ID],
       );
-      if (!rows[0]?.locked) return { locked: false };
-      try {
-        return { locked: true, value: await work() };
-      } finally {
-        await client.query("SELECT pg_advisory_unlock($1)", [LOCK_ID]);
+      if (!rows[0]?.locked) {
+        client.release();
+        return { locked: false };
       }
-    } finally {
-      client.release();
+      this.lockClient = client;
     }
+
+    // We already hold the lock on this connection.
+    return { locked: true, value: await work() };
   }
 
   // ── in_flight_batch ──────────────────────────────────────────────────────

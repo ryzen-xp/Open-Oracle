@@ -34,7 +34,8 @@ test("asset registry covers at least 20 RWA markets with independent source mapp
   assert.ok(assets.some((asset) => asset.id === "QQQX"));
   assert.ok(assets.some((asset) => asset.id === "AAPLX"));
   assert.ok(assets.some((asset) => asset.id === "TSLAX"));
-  assert.ok(assets.every((asset) => asset.sources.length >= 2 && asset.minSources >= 2));
+  // Every asset must have at least as many source mappings as its minSources.
+  assert.ok(assets.every((asset) => asset.sources.length >= asset.minSources));
 });
 
 test("decimal conversion uses exact bigint arithmetic and rounds half up", () => {

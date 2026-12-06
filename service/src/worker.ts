@@ -70,7 +70,7 @@ export class OracleWorker {
       });
       if (!lock.locked) console.info("Another service instance owns the publisher lock; skipping this cycle");
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Unknown round failure";
+      const message = error instanceof Error ? error.message : String(error) || "unknown error";
       console.error(`Oracle worker cycle failed: ${message}`);
     } finally {
       this.scheduleNext();
