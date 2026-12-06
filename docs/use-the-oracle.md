@@ -14,7 +14,7 @@ CBXYFB5XSDRDRMZ5MBICL226IYUZEFSJI6QVS527ZT2JXYQJU6GYJ4RW
 
 ## How prices are stored
 
-The oracle stores prices as integers scaled by `10^decimals`. Call `decimals()` once to read the scale — currently `7`, meaning a price of `1.0532847 USD` is stored as `10532847`.
+The oracle stores prices as integers scaled by `10^decimals`. Call `decimals()` once to read the scale — currently `14`, meaning a price of `1.00000000000000 USD` is stored as `100000000000000`.
 
 Prices are written in five-minute time buckets aligned to UTC. The `timestamp` field on `PriceData` is the bucket start (unix seconds), not the publish time.
 
@@ -70,7 +70,7 @@ pub struct MyContract;
 
 #[contractimpl]
 impl MyContract {
-    /// Returns the latest USDY price scaled by 10^7.
+    /// Returns the latest USDY price scaled by 10^14.
     /// Returns None if no price has been published yet.
     pub fn get_usdy_price(env: Env, oracle_id: Address) -> Option<i128> {
         let client = oracle_interface::OracleClient::new(&env, &oracle_id);
@@ -174,7 +174,7 @@ In TypeScript (useful for frontends or indexers reading the oracle via RPC):
 
 ```ts
 // price from the oracle contract, e.g. 10532847n
-// decimals from the oracle contract, e.g. 7
+// decimals from the oracle contract, e.g. 14
 function formatPrice(rawPrice: bigint, decimals: number): string {
   const scale = 10n ** BigInt(decimals);
   const whole = rawPrice / scale;
@@ -182,7 +182,7 @@ function formatPrice(rawPrice: bigint, decimals: number): string {
   return `${whole}.${frac}`;
 }
 
-// formatPrice(10532847n, 7) => "1.0532847"
+// formatPrice(100532847000000n, 14) => "1.00532847000000"
 ```
 
 ---

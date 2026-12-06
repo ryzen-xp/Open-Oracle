@@ -142,12 +142,12 @@ CBXYFB5XSDRDRMZ5MBICL226IYUZEFSJI6QVS527ZT2JXYQJU6GYJ4RW
 
 > This ID is managed by Caatinga. If the oracle is redeployed the ID changes — check `caatinga.artifacts.json` or `GET /health` for the current value.
 
-The oracle implements [SEP-40](https://github.com/stellar/stellar-protocol/blob/master/ecosystem/sep-0040.md). Prices are stored as `i128` integers scaled by `10^decimals` (currently `10^7`). Key read methods:
+The oracle implements [SEP-40](https://github.com/stellar/stellar-protocol/blob/master/ecosystem/sep-0040.md). Prices are stored as `i128` integers scaled by `10^decimals` (currently `10^14`). Key read methods:
 
 ```rust
 fn lastprice(env: Env, asset: Asset) -> Option<PriceData>
 fn lastprices(env: Env, assets: Vec<Asset>) -> Vec<Option<PriceData>>
-fn decimals(env: Env) -> u32   // 7
+fn decimals(env: Env) -> u32   // 14
 fn resolution(env: Env) -> u32 // 300 (seconds per round)
 ```
 

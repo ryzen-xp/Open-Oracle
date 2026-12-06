@@ -1,6 +1,7 @@
 import { watch, type FSWatcher } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import type { ServiceMetrics } from "./metrics.js";
 
 export interface OracleArtifact {
   contractId: string;
@@ -59,27 +60,36 @@ export class ArtifactWatcher {
   private readonly knownContracts = new Set<string>();
   private fileWatcher: FSWatcher | null = null;
   private debounce: NodeJS.Timeout | null = null;
+  private lastReloadAt: number | null = null;
+  private parseFailures = 0;
 
   private constructor(
     private readonly filePath: string,
     initial: ArtifactState,
-    private readonly onChange: (artifact: ArtifactState, change: ArtifactChange) => Promise<void>,
+    private readonly onChange: (artifact: ArtifactState, change: ArtifactChange, contractVersion: number | null) => Promise<void>,
+    private readonly metrics: ServiceMetrics,
   ) {
     this.current = initial;
     this.knownContracts.add(initial.contractId);
+    this.lastReloadAt = Math.floor(Date.now() / 1000);
   }
 
   static async create(
     filePath: string,
-    onChange: (artifact: ArtifactState, change: ArtifactChange) => Promise<void>,
+    onChange: (artifact: ArtifactState, change: ArtifactChange, contractVersion: number | null) => Promise<void>,
+    metrics: ServiceMetrics,
   ): Promise<ArtifactWatcher> {
     const absolutePath = path.resolve(filePath);
     const initial = await readOracleArtifact(absolutePath);
-    return new ArtifactWatcher(absolutePath, initial, onChange);
+    return new ArtifactWatcher(absolutePath, initial, onChange, metrics);
   }
 
   get state(): ArtifactState {
     return this.current;
+  }
+
+  healthInfo(): { lastReloadAt: number | null; parseFailures: number } {
+    return { lastReloadAt: this.lastReloadAt, parseFailures: this.parseFailures };
   }
 
   start(): void {
@@ -93,7 +103,7 @@ export class ArtifactWatcher {
           const message = error instanceof Error ? error.message : "Unknown artifact watcher failure";
           console.error(`Caatinga artifact update processing failed: ${message}`);
         });
-      }, 150);
+      }, 150); // 150 ms debounce
     });
     this.fileWatcher.on("error", (error) => {
       console.error(`Caatinga artifact watcher error: ${error.message}`);
@@ -107,12 +117,25 @@ export class ArtifactWatcher {
   }
 
   private async reload(): Promise<void> {
-    const next = await readOracleArtifact(this.filePath);
+    let next: ArtifactState;
+    try {
+      next = await readOracleArtifact(this.filePath);
+    } catch (error) {
+      // Keep last-known-good; count the failure.
+      this.parseFailures += 1;
+      this.metrics.recordArtifactParseFailure();
+      const message = error instanceof Error ? error.message : "Unknown parse error";
+      console.error(`Caatinga artifact parse failed (keeping last-known-good): ${message}`);
+      return;
+    }
+
     const change = classifyArtifactChange(this.current, next, this.knownContracts);
     if (change === "unchanged") return;
+
     this.current = next;
     this.knownContracts.add(next.contractId);
+    this.lastReloadAt = Math.floor(Date.now() / 1000);
     console.info(`Caatinga oracle artifact updated (${change}): ${next.contractId} ${next.wasmHash}`);
-    await this.onChange(next, change);
+    await this.onChange(next, change, null); // contractVersion resolved by publisher.verifyContract
   }
 }
