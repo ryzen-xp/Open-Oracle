@@ -101,7 +101,7 @@ fi
 
 # ── 7. Verify on-chain state ─────────────────────────────────────────────────
 echo ""
-echo "[ 7/8 ] Verifying on-chain contract state..."
+echo "[ 7/9 ] Verifying on-chain contract state..."
 CONTRACT_ID=$(node -e "const a=require('./caatinga.artifacts.json');console.log(a.networks.testnet.contracts.oracle.contractId)")
 
 RESOLUTION=$(stellar contract invoke \
@@ -130,7 +130,102 @@ if [ "$RESOLUTION" != "1800" ] || [ "$DECIMALS" != "14" ]; then
   exit 1
 fi
 
-# ── 8. Summary ───────────────────────────────────────────────────────────────
+# ── 8. Live on-chain price feed ─────────────────────────────────────────────
+echo ""
+echo "[ 8/9 ] Fetching live RWA prices from the oracle contract..."
+echo ""
+
+# Read decimals once for formatting.
+DECIMALS_VAL=$(stellar contract invoke \
+  --id "$CONTRACT_ID" --network "$NETWORK" \
+  --network-passphrase "$STELLAR_NETWORK_PASSPHRASE" \
+  -- decimals 2>/dev/null | tail -1)
+
+# Inline Node script: reads every registered asset symbol, calls lastprice for
+# each, formats the i128 integer as a decimal using DECIMALS, and prints a table.
+node --input-type=module << EOF
+import { execSync } from "node:child_process";
+
+const CONTRACT_ID = "$CONTRACT_ID";
+const NETWORK     = "$NETWORK";
+const PASSPHRASE  = "Test SDF Network ; September 2015";
+const DECIMALS    = Number("$DECIMALS_VAL");
+const SCALE       = 10n ** BigInt(DECIMALS);
+
+function invoke(args) {
+  try {
+    const out = execSync(
+      \`stellar contract invoke --id \${CONTRACT_ID} --network \${NETWORK} --network-passphrase "\${PASSPHRASE}" -- \${args} 2>/dev/null\`,
+      { encoding: "utf8" }
+    );
+    return out.split("\\n").filter(Boolean).at(-1)?.trim() ?? "";
+  } catch { return ""; }
+}
+
+// Get all registered asset symbols from the contract.
+const assetsRaw = invoke("assets");
+// Output is a JSON-like array: ["Other(\"USDY\")", ...] or a Soroban display format.
+// Extract quoted symbols with a regex.
+const symbols = [...assetsRaw.matchAll(/"([A-Z0-9]{1,32})"/g)].map(m => m[1]);
+
+if (symbols.length === 0) {
+  console.log("  No assets registered on-chain yet. Run the service to register them.");
+  process.exit(0);
+}
+
+const COL_SYM   = 10;
+const COL_PRICE = 24;
+const COL_TS    = 24;
+const COL_AGE   = 12;
+
+function pad(s, n) { return String(s).padEnd(n); }
+function rpad(s, n) { return String(s).padStart(n); }
+
+function fmt(raw) {
+  // raw is an i128 integer string
+  const v = BigInt(raw);
+  const whole = v / SCALE;
+  const frac  = (v % SCALE).toString().padStart(DECIMALS, "0").replace(/0+$/, "");
+  return frac ? \`\${whole}.\${frac}\` : whole.toString();
+}
+
+const now = Math.floor(Date.now() / 1000);
+const rows = [];
+
+for (const sym of symbols) {
+  const raw = invoke(\`lastprice --asset '{"Other": "\${sym}"}'\`);
+  if (!raw || raw === "null" || raw === "None") {
+    rows.push({ sym, price: "(no data)", ts: "-", age: "-" });
+    continue;
+  }
+  // Soroban output: {"price":123456,"timestamp":1796543100} or similar
+  const priceMatch = raw.match(/"price"\s*:\s*(-?\d+)/);
+  const tsMatch    = raw.match(/"timestamp"\s*:\s*(\d+)/);
+  if (!priceMatch || !tsMatch) {
+    rows.push({ sym, price: raw.slice(0, 20), ts: "-", age: "-" });
+    continue;
+  }
+  const price  = fmt(priceMatch[1]);
+  const ts     = Number(tsMatch[1]);
+  const age    = now - ts;
+  const ageStr = age < 3600 ? \`\${Math.floor(age/60)}m ago\` : \`\${Math.floor(age/3600)}h ago\`;
+  const tsStr  = new Date(ts * 1000).toISOString().replace("T"," ").slice(0,19);
+  rows.push({ sym, price, ts: tsStr, age: ageStr });
+}
+
+const header = pad("SYMBOL", COL_SYM) + rpad("PRICE (USD)", COL_PRICE) + pad("PUBLISHED AT (UTC)", COL_TS) + pad("AGE", COL_AGE);
+const divider = "-".repeat(COL_SYM + COL_PRICE + COL_TS + COL_AGE);
+
+console.log("  " + header);
+console.log("  " + divider);
+for (const r of rows) {
+  console.log("  " + pad(r.sym, COL_SYM) + rpad(r.price, COL_PRICE) + pad(r.ts, COL_TS) + pad(r.age, COL_AGE));
+}
+console.log("  " + divider);
+console.log(\`  \${rows.filter(r => r.price !== "(no data)").length} of \${rows.length} assets have live prices.\`);
+EOF
+
+# ── 9. Summary ───────────────────────────────────────────────────────────────
 echo ""
 echo "========================================"
 echo " All steps passed."
