@@ -56,17 +56,26 @@ npm run service:test
 
 # ── 6. Deploy / upgrade to testnet ──────────────────────────────────────────
 echo ""
-echo "[ 6/8 ] Deploying oracle contract to $NETWORK..."
+echo "[ 6/9 ] Deploying oracle contract to $NETWORK..."
 export STELLAR_NETWORK_PASSPHRASE="Test SDF Network ; September 2015"
 npx ctg deploy oracle --network "$NETWORK" --source "$SOURCE"
 
-# If Caatinga skips because it thinks nothing changed but the on-chain
-# resolution is still 300, force the upgrade manually:
-ONCHAIN_RES=$(stellar contract invoke \
-  --id "$(node -e "const a=require('./caatinga.artifacts.json');console.log(a.networks.testnet.contracts.oracle.contractId)")" \
-  --network "$NETWORK" \
-  --network-passphrase "$STELLAR_NETWORK_PASSPHRASE" \
-  -- resolution 2>/dev/null | tail -1 || echo "unknown")
+# Helper: invoke a read-only contract function and return just the numeric result.
+# --source is required by stellar CLI even for simulated read-only calls.
+# Info lines (ℹ️ …) go to stdout too; grep to the bare integer.
+contract_read() {
+  local id="$1" fn="$2"
+  stellar contract invoke \
+    --id "$id" \
+    --network "$NETWORK" \
+    --source "$SOURCE" \
+    --network-passphrase "$STELLAR_NETWORK_PASSPHRASE" \
+    -- "$fn" 2>/dev/null \
+    | grep -E '^[0-9]+$' | head -1
+}
+ONCHAIN_RES=$(contract_read \
+  "$(node -e "const a=require('./caatinga.artifacts.json');console.log(a.networks.testnet.contracts.oracle.contractId)")" \
+  resolution || echo "unknown")
 
 if [ "$ONCHAIN_RES" != "1800" ]; then
   echo ""
@@ -104,20 +113,9 @@ echo ""
 echo "[ 7/9 ] Verifying on-chain contract state..."
 CONTRACT_ID=$(node -e "const a=require('./caatinga.artifacts.json');console.log(a.networks.testnet.contracts.oracle.contractId)")
 
-RESOLUTION=$(stellar contract invoke \
-  --id "$CONTRACT_ID" --network "$NETWORK" \
-  --network-passphrase "$STELLAR_NETWORK_PASSPHRASE" \
-  -- resolution 2>/dev/null | tail -1)
-
-VERSION=$(stellar contract invoke \
-  --id "$CONTRACT_ID" --network "$NETWORK" \
-  --network-passphrase "$STELLAR_NETWORK_PASSPHRASE" \
-  -- version 2>/dev/null | tail -1)
-
-DECIMALS=$(stellar contract invoke \
-  --id "$CONTRACT_ID" --network "$NETWORK" \
-  --network-passphrase "$STELLAR_NETWORK_PASSPHRASE" \
-  -- decimals 2>/dev/null | tail -1)
+RESOLUTION=$(contract_read "$CONTRACT_ID" resolution)
+VERSION=$(contract_read "$CONTRACT_ID" version)
+DECIMALS=$(contract_read "$CONTRACT_ID" decimals)
 
 echo "  Contract ID : $CONTRACT_ID"
 echo "  version()   : $VERSION   (expected 4)"
@@ -135,11 +133,8 @@ echo ""
 echo "[ 8/9 ] Fetching live RWA prices from the oracle contract..."
 echo ""
 
-# Read decimals once for formatting.
-DECIMALS_VAL=$(stellar contract invoke \
-  --id "$CONTRACT_ID" --network "$NETWORK" \
-  --network-passphrase "$STELLAR_NETWORK_PASSPHRASE" \
-  -- decimals 2>/dev/null | tail -1)
+# DECIMALS already read above; reuse it.
+DECIMALS_VAL="$DECIMALS"
 
 # Inline Node script: reads every registered asset symbol, calls lastprice for
 # each, formats the i128 integer as a decimal using DECIMALS, and prints a table.
@@ -148,6 +143,7 @@ import { execSync } from "node:child_process";
 
 const CONTRACT_ID = "$CONTRACT_ID";
 const NETWORK     = "$NETWORK";
+const SOURCE      = "$SOURCE";
 const PASSPHRASE  = "Test SDF Network ; September 2015";
 const DECIMALS    = Number("$DECIMALS_VAL");
 const SCALE       = 10n ** BigInt(DECIMALS);
@@ -155,10 +151,11 @@ const SCALE       = 10n ** BigInt(DECIMALS);
 function invoke(args) {
   try {
     const out = execSync(
-      \`stellar contract invoke --id \${CONTRACT_ID} --network \${NETWORK} --network-passphrase "\${PASSPHRASE}" -- \${args} 2>/dev/null\`,
+      \`stellar contract invoke --id \${CONTRACT_ID} --network \${NETWORK} --source \${SOURCE} --network-passphrase "\${PASSPHRASE}" -- \${args} 2>/dev/null\`,
       { encoding: "utf8" }
     );
-    return out.split("\\n").filter(Boolean).at(-1)?.trim() ?? "";
+    // Drop ℹ️ info lines; keep only content lines.
+    return out.split("\\n").filter(l => !/^[\\u2139\\u26a0]/.test(l) && l.trim()).at(-1)?.trim() ?? "";
   } catch { return ""; }
 }
 
