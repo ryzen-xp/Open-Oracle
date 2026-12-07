@@ -5,17 +5,7 @@
 # Records: install → doctor → build contract → test contract →
 #          test service → deploy → verify on-chain → start service
 #
-# Usage:
-#   NETWORK=testnet SOURCE=admin bash reproduce.sh
-#
-# Requirements:
-#   - Rust + wasm32v1-none target  (rustup target add wasm32v1-none)
-#   - Node.js 20+
-#   - Stellar CLI                  (stellar --version)
-#   - Caatinga CLI                 (npx ctg --version)
-#   - PostgreSQL running and DATABASE_URL set
-#   - PUBLISHER_SECRET_KEY set (funded testnet key)
-#   - Stellar CLI identity alias matching SOURCE
+
 
 set -euo pipefail
 
@@ -54,11 +44,19 @@ echo "[ 5/8 ] Building and testing TypeScript service..."
 npm run service:build
 npm run service:test
 
-# ── 6. Deploy / upgrade to testnet ──────────────────────────────────────────
+# ── 6. Deploy (first time) or upgrade (subsequent runs) ─────────────────────
 echo ""
-echo "[ 6/8 ] Deploying oracle contract to $NETWORK..."
+echo "[ 6/8 ] Deploying / upgrading oracle contract on $NETWORK..."
 export STELLAR_NETWORK_PASSPHRASE="Test SDF Network ; September 2015"
-npx ctg deploy oracle --network "$NETWORK" --source "$SOURCE"
+
+# First deploy: ctg deploy creates the contract instance.
+# Subsequent runs: ctg upgrade performs an in-place upgrade (same contract ID,
+# new WASM hash) using the contract's admin-gated upgrade() function.
+# Using --if-changed means the upgrade is skipped when the WASM is unchanged.
+if npx ctg deploy oracle --network "$NETWORK" --source "$SOURCE" 2>&1 | grep -q "\[skipped\]"; then
+  echo "  Contract already deployed — running in-place upgrade..."
+  npx ctg upgrade oracle --network "$NETWORK" --source "$SOURCE" --if-changed
+fi
 
 # Helper: invoke a read-only contract function and return just the numeric result.
 # --source is required by stellar CLI even for simulated read-only calls.
@@ -73,41 +71,6 @@ contract_read() {
     -- "$fn" 2>/dev/null \
     | grep -E '^[0-9]+$' | head -1
 }
-ONCHAIN_RES=$(contract_read \
-  "$(node -e "const a=require('./caatinga.artifacts.json');console.log(a.networks.testnet.contracts.oracle.contractId)")" \
-  resolution || echo "unknown")
-
-if [ "$ONCHAIN_RES" != "1800" ]; then
-  echo ""
-  echo "  On-chain resolution is '$ONCHAIN_RES', expected 1800."
-  echo "  Forcing upgrade via stellar CLI..."
-  CONTRACT_ID=$(node -e "const a=require('./caatinga.artifacts.json');console.log(a.networks.testnet.contracts.oracle.contractId)")
-  NEW_HASH=$(stellar contract upload \
-    --network "$NETWORK" \
-    --source "$SOURCE" \
-    --network-passphrase "$STELLAR_NETWORK_PASSPHRASE" \
-    --wasm contracts/oracle/target/wasm32v1-none/release/oracle.wasm \
-    2>/dev/null | tail -1)
-  stellar contract invoke \
-    --id "$CONTRACT_ID" \
-    --network "$NETWORK" \
-    --source "$SOURCE" \
-    --network-passphrase "$STELLAR_NETWORK_PASSPHRASE" \
-    --send=yes \
-    -- upgrade --new_wasm_hash "$NEW_HASH"
-  echo "  Upgrade complete. New WASM hash: $NEW_HASH"
-  # Patch the artifacts file so the service watcher picks up the new hash.
-  node -e "
-    const fs = require('fs');
-    const a = JSON.parse(fs.readFileSync('caatinga.artifacts.json','utf8'));
-    a.networks.testnet.contracts.oracle.wasmHash = '$NEW_HASH';
-    a.networks.testnet.contracts.oracle.metadata.checksum = '$NEW_HASH';
-    a.networks.testnet.contracts.oracle.metadata.timestamp = new Date().toISOString();
-    fs.writeFileSync('caatinga.artifacts.json', JSON.stringify(a, null, 2));
-  "
-  echo "  caatinga.artifacts.json updated."
-fi
-
 # ── 7. Verify on-chain state ─────────────────────────────────────────────────
 echo ""
 echo "[ 7/8 ] Verifying on-chain contract state..."

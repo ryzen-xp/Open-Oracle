@@ -58,10 +58,10 @@ npm run contract:build
 **Step 3 — upgrade in place via Caatinga**
 
 ```sh
-npx ctg deploy oracle --network testnet --source <identity-alias>
+npx ctg upgrade oracle --network testnet --source <identity-alias>
 ```
 
-Caatinga calls `upgrade()` with the new WASM hash because the contract ID already exists. It writes the new hash to `caatinga.artifacts.json`.
+`ctg upgrade` builds the contract, uploads the new WASM, and calls the contract's `upgrade(new_wasm_hash)` function. The contract ID is preserved. Caatinga updates `caatinga.artifacts.json` with the new WASM hash and records `upgradeStrategy: "in-place"` in the history.
 
 **Step 4 — observe the service adapt without a restart**
 

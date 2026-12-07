@@ -1,0 +1,5 @@
+=== After corruption ===
+{"status":"healthy","network":"testnet","contract":{"contractId":"CAXKV77AJUFN3LL3ADVXKGCVE6Q7HPLORGLYOVREHBJCVA54TGGZDOJ6","wasmHash":"dcb9f9b3dedf408ab2b6e7ade7892f9f17a42029ebd8ce05620cdefc0d5013ed","contractVersion":null},"assetRegistrationReady":true,"artifactWatcher":{"lastReloadAt":1796660790,"parseFailures":1},"providers":[{"id":"coingecko","lastSuccessAt":1796660760,"consecutiveFailures":0,"lastError":null,"status":"healthy"},{"id":"defillama","lastSuccessAt":1796660760,"consecutiveFailures":0,"lastError":null,"status":"healthy"},{"id":"coinbase","lastSuccessAt":1796660760,"consecutiveFailures":0,"lastError":null,"status":"healthy"},{"id":"kraken","lastSuccessAt":1796660761,"consecutiveFailures":0,"lastError":null,"status":"healthy"}]}
+artifact_parse_failures after corruption: HELP
+TYPE
+1

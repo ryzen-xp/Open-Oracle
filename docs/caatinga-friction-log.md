@@ -101,3 +101,15 @@ _Log is updated as new friction is encountered. Last updated: 2026-12-05._
 **Workaround:** Upgrades may need to be done via `stellar contract invoke upgrade` with manual multi-signature assembly if `ctg deploy` does not support multisig sources.
 
 **Suggested fix:** Document whether `ctg deploy --source` supports multisig accounts, and add an example if so.
+
+---
+
+### 8. `ctg deploy` silently skips upgrades — use `ctg upgrade` instead
+
+**When:** Every reproduce run after the initial deploy.
+
+**What happened:** `ctg deploy oracle` says `[skipped] oracle — already deployed on testnet` even when the local WASM has changed. The correct command for in-place upgrades is `ctg upgrade oracle`, which calls `upgrade(new_wasm_hash)` on the existing contract. `ctg deploy` is only for the first deploy; subsequent WASM changes require `ctg upgrade`.
+
+**Workaround:** Switched all scripts and docs to use `ctg upgrade oracle --if-changed` for subsequent runs.
+
+**Suggested fix:** The `ctg deploy` skip message could say "Use `ctg upgrade` to update the WASM of an existing contract" instead of just "already deployed".
