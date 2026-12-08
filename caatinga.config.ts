@@ -37,7 +37,7 @@ export default defineConfig({
       contract: "oracle",
       method: "resolution",
       kind: "read",
-      expect: { matcher: "equals", value: "300" },
+      expect: { matcher: "equals", value: "1800" },
     },
   ],
 });
