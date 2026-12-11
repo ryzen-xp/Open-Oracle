@@ -95,6 +95,18 @@
       ]
     },
     {
+      "id": "USTRY",
+      "name": "Etherfuse US Treasury Notes",
+      "assetClass": "rwa",
+      "minSources": 1,
+      "maxAgeSec": 3600,
+      "maxDeviationPct": "2",
+      "maxRoundChangePct": "5",
+      "sources": [
+        { "provider": "coingecko", "coinId": "etherfuse-ustry-2" }
+      ]
+    },
+    {
       "id": "RNVDA",
       "name": "NVIDIA Tokenized Stock (Reality)",
       "assetClass": "rwa",

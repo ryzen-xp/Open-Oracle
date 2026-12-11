@@ -100,6 +100,7 @@ The asset registry is `service/config/assets.json`. Add or remove assets there.
 | XAUT | Tether Gold |
 | TBILL | OpenEden TBILL |
 | CETES | Etherfuse CETES |
+| USTRY | Etherfuse US Treasury Notes |
 | RNVDA | Reality NVIDIA tokenized stock |
 | AAPLON | Apple tokenized stock (Ondo) |
 | AMZNON | Amazon tokenized stock (Ondo) |
