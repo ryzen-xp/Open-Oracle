@@ -77,6 +77,7 @@ test("median and outlier filtering preserve the agreeing provider observations",
     600,
     null,
     null,
+    300,
   );
   assert.equal(decision.decision, "PUBLISH");
   assert.equal(decision.price, "100.25");
@@ -91,6 +92,7 @@ test("stale sources cannot meet the minimum source count", () => {
     1500,
     null,
     null,
+    300,
   );
   assert.equal(decision.decision, "SKIP");
   assert.equal(decision.reason, "insufficient_sources");
@@ -105,6 +107,7 @@ test("disagreeing market sources are skipped rather than averaged", () => {
     600,
     null,
     null,
+    300,
   );
   assert.equal(decision.decision, "SKIP");
   assert.equal(decision.reason, "sources_disagree");
@@ -118,6 +121,7 @@ test("large price changes require confirmation in the next round", () => {
     600,
     "1",
     null,
+    300,
   );
   assert.equal(first.decision, "HOLD");
   const confirmed = decideRound(
@@ -127,6 +131,32 @@ test("large price changes require confirmation in the next round", () => {
     1500,
     "1",
     { bucketTs: 300, price: first.price! },
+    300,
   );
   assert.equal(confirmed.decision, "PUBLISH");
+});
+
+test("large USTRY correction confirms on the configured 30-minute round", async () => {
+  const assets = await loadAssets("./service/config/assets.json");
+  const ustry = assets.find((asset) => asset.id === "USTRY")!;
+  const observation: PricePoint = {
+    assetId: "USTRY",
+    providerId: "coingecko",
+    price: "1.08",
+    observedAt: 3599,
+    fetchedAt: 3600,
+  };
+  const first = decideRound(ustry, [observation], 1800, 3600, "2", null, 1800);
+  assert.equal(first.decision, "HOLD");
+  const confirmed = decideRound(
+    ustry,
+    [{ ...observation, observedAt: 5399, fetchedAt: 5400 }],
+    3600,
+    5400,
+    "2",
+    { bucketTs: 1800, price: first.price! },
+    1800,
+  );
+  assert.equal(confirmed.decision, "PUBLISH");
+  assert.equal(confirmed.price, "1.08");
 });

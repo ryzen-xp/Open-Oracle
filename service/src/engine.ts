@@ -17,6 +17,7 @@ export function decideRound(
   nowSec: number,
   lastPublished: string | null,
   previousHold: { bucketTs: number; price: string } | null,
+  roundIntervalSec: number,
 ): RoundDecision {
   const valid = points.flatMap((point) => {
     const age = nowSec - point.observedAt;
@@ -56,7 +57,7 @@ export function decideRound(
     const last = decimalToScaled(lastPublished, SCALE);
     if (!withinRoundChange(aggregate, last, asset.maxRoundChangePct)) {
       const confirmedByNextRound = previousHold !== null
-        && previousHold.bucketTs + 300 === bucketTs
+        && previousHold.bucketTs + roundIntervalSec === bucketTs
         && withinDeviation(aggregate, decimalToScaled(previousHold.price, SCALE), asset.maxDeviationPct);
       if (!confirmedByNextRound) {
         return {

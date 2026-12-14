@@ -134,6 +134,7 @@ export class OracleWorker {
         nowSec,
         lastPublished,
         previousHold,
+        this.config.ROUND_INTERVAL_SEC,
       );
       this.state.recordDecision(decision);
       console.info(`${decision.decision} ${asset.id} @ ${bucketTs}: ${decision.reason ?? decision.price ?? "no price"}`);
